@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>InfraSync AI - Terraform Visualizer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="terraform-parser.js"></script>
+    <script src="diagram-renderer.js"></script>
+    <style>
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #ffffff; border-left: 1px solid #000; }
+        ::-webkit-scrollbar-thumb { background: #000; border: 1px solid #fff; }
+        
+        .bg-grid {
+            background-size: 20px 20px;
+            background-image: 
+                linear-gradient(to right, #e5e5e5 1px, transparent 1px),
+                linear-gradient(to bottom, #e5e5e5 1px, transparent 1px);
+        }
+        
+        .resource-node {
+            border: 2px solid #000;
+            background: white;
+            border-radius: 6px;
+            padding: 12px;
+            min-width: 180px;
+            box-shadow: 3px 3px 0px 0px #000000;
+            cursor: move;
+            font-family: 'Monaco', 'Courier New', monospace;
+            transition: all 0.2s;
+            z-index: 10;
+        }
+        
+        .resource-node:hover {
+            box-shadow: 5px 5px 0px 0px #000000;
+            transform: translate(-1px, -1px);
+        }
+        
+        .edge-line {
+            fill: none;
+            stroke: #000;
+            stroke-width: 2;
+            marker-end: url(#arrowhead);
+        }
+        
+        .edge-line:hover {
+            stroke: #ef4444;
+            stroke-width: 3;
+        }
+        
+        .log-entry {
+            padding: 4px 8px;
+            margin: 2px 0;
+            border-radius: 3px;
+            font-family: monospace;
+            font-size: 12px;
+        }
+        
+        .log-info { background: #dbeafe; color: #1e40af; }
+        .log-success { background: #d1fae5; color: #065f46; }
+        .log-error { background: #fee2e2; color: #991b1b; }
+        .log-warning { background: #fef3c7; color: #92400e; }
+    </style>
+</head>
+<body class="bg-white text-black font-mono h-screen flex flex-col overflow-hidden">
+    <header class="h-14 border-b-2 border-black flex items-center justify-between px-4">
+        <div class="flex items-center gap-2">
+            <div class="w-6 h-6 bg-black flex items-center justify-center text-white font-bold text-xs">IS</div>
+            <h1 class="font-bold tracking-tighter text-lg">INFRASYNC.AI</h1>
+            <span class="text-xs border border-black px-1 ml-2">v3.5-terravision</span>
+        </div>
+        
+        <div class="flex items-center gap-4">
+            <div id="status" class="text-xs px-3 py-1 border border-black bg-yellow-50">
+                <span id="status-text">Ready</span>
+            </div>
+            <button onclick="testLocalStack()" class="text-xs px-3 py-1 border border-black hover:bg-blue-50">
+                Test LocalStack
+            </button>
+            <button onclick="deployAll()" class="text-xs px-3 py-1 bg-green-600 text-white border border-black hover:bg-green-700">
+                Deploy All
+            </button>
+        </div>
+    </header>
+    
+    <div class="flex-1 flex overflow-hidden">
+        <!-- Left Panel -->
+        <aside class="w-80 border-r-2 border-black bg-gray-50 p-4">
+            <h2 class="font-bold text-sm mb-3">CONTROLS</h2>
+            
+            <div class="mb-4">
+                <div class="text-xs font-bold mb-2">Terraform Examples</div>
+                <div class="space-y-2">
+                    <button onclick="loadExample('basic')" class="w-full text-left text-xs p-2 border border-black hover:bg-white">
+                        Basic Web App
+                    </button>
+                    <button onclick="loadExample('vpc')" class="w-full text-left text-xs p-2 border border-black hover:bg-white">
+                        VPC with Subnets
+                    </button>
+                    <button onclick="loadExample('serverless')" class="w-full text-left text-xs p-2 border border-black hover:bg-white">
+                        Serverless API
+                    </button>
+                </div>
+            </div>
+            
+            <div class="mb-4">
+                <div class="text-xs font-bold mb-2">LocalStack Actions</div>
+                <div class="grid grid-cols-2 gap-2">
+                    <button onclick="createTestBucket()" class="text-xs p-2 border border-black hover:bg-blue-50">
+                        Create Bucket
+                    </button>
+                    <button onclick="listBuckets()" class="text-xs p-2 border border-black hover:bg-blue-50">
+                        List Buckets
+                    </button>
+                    <button onclick="autoLayout()" class="text-xs p-2 border border-black hover:bg-blue-50">
+                        Auto Layout
+                    </button>
+                    <button onclick="clearDiagram()" class="text-xs p-2 border border-black hover:bg-red-50">
+                        Clear
+                    </button>
+                </div>
+            </div>
+            
+            <div>
+                <div class="text-xs font-bold mb-2">Resource Stats</div>
+                <div id="stats" class="text-xs space-y-1">
+                    <div>Resources: <span id="resource-count">0</span></div>
+                    <div>Connections: <span id="connection-count">0</span></div>
+                    <div>Deployed: <span id="deployed-count">0</span></div>
+                </div>
+            </div>
+        </aside>
+        
+        <!-- Main Canvas -->
+        <main class="flex-1 flex flex-col">
+            <div class="h-10 border-b border-black flex items-center px-4">
+                <span class="text-xs font-bold">TERRAFORM VISUALIZATION</span>
+                <div class="ml-auto text-xs text-gray-500">
+                    Drag to move • Click to select
+                </div>
+            </div>
+            
+            <div id="canvas" class="flex-1 bg-grid relative overflow-auto">
+                <!-- Diagram rendered here -->
+            </div>
+            
+            <!-- Logs Panel -->
+            <div class="h-48 border-t border-black">
+                <div class="h-8 border-b border-black flex items-center px-4 bg-gray-50">
+                    <span class="text-xs font-bold">DEPLOYMENT LOGS</span>
+                    <button onclick="clearLogs()" class="ml-auto text-xs px-2 py-0.5 border border-black hover:bg-gray-100">
+                        Clear
+                    </button>
+                </div>
+                <div id="logs" class="h-40 overflow-y-auto p-3">
+                    <!-- Logs appear here -->
+                </div>
+            </div>
+        </main>
+        
+        <!-- Right Panel -->
+        <aside class="w-96 border-l-2 border-black p-4">
+            <h2 class="font-bold text-sm mb-3">TERRAFORM CODE</h2>
+            
+            <textarea id="tf-code" class="w-full h-64 p-3 text-xs font-mono border border-black mb-4" spellcheck="false">
+provider "aws" {
+  region = "us-east-1"
+  skip_credentials_validation = true
+  skip_requesting_account_id  = true
+  
+  endpoints {
+    s3  = "http://localhost:4566"
+    ec2 = "http://localhost:4566"
+    rds = "http://localhost:4566"
+  }
+}
+
+# VPC with subnets
+resource "aws_vpc" "main" {
+  cidr_block = "10.0.0.0/16"
+  
+  tags = {
+    Name = "main-vpc"
+  }
+}
+
+resource "aws_subnet" "public" {
+  vpc_id     = aws_vpc.main.id
+  cidr_block = "10.0.1.0/24"
+  
+  tags = {
+    Name = "public-subnet"
+  }
+}
+
+resource "aws_subnet" "private" {
+  vpc_id     = aws_vpc.main.id
+  cidr_block = "10.0.2.0/24"
+  
+  tags = {
+    Name = "private-subnet"
+  }
+}
+
+# Security Group
+resource "aws_security_group" "web" {
+  name        = "web-sg"
+  description = "Allow web traffic"
+  vpc_id      = aws_vpc.main.id
+  
+  ingress {
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+  
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+# EC2 Instance
+resource "aws_instance" "web_server" {
+  ami           = "ami-0c55b159cbfafe1f0"
+  instance_type = "t3.micro"
+  subnet_id     = aws_subnet.public.id
+  
+  tags = {
+    Name = "web-server"
+  }
+}
+
+# S3 Bucket
+resource "aws_s3_bucket" "data" {
+  bucket = "app-data-bucket"
+  
+  tags = {
+    Name = "app-data"
+  }
+}</textarea>
+            
+            <div class="space-y-2">
+                <button onclick="parseAndVisualize()" class="w-full text-xs p-2 border border-black hover:bg-black hover:text-white">
+                    Parse & Visualize
+                </button>
+                <button onclick="deployToLocalStack()" class="w-full text-xs p-2 bg-green-600 text-white border border-black hover:bg-green-700">
+                    Deploy to LocalStack
+                </button>
+            </div>
+        </aside>
+    </div>
+    
+    <script>
+        // Global variables
+        let parser = null;
+        let renderer = null;
+        let currentResources = [];
+        
+        // Initialize
+        document.addEventListener('DOMContentLoaded', () => {
+            parser = new TerraformParser();
+            renderer = new DiagramRenderer('canvas');
+            
+            log('InfraSync AI initialized with Terravision-style parser', 'info');
+            parseAndVisualize();
+        });
+        
+        // Parse Terraform and visualize
+        function parseAndVisualize() {
+            const code = document.getElementById('tf-code').value;
+            
+            try {
+                const result = parser.parse(code);
+                currentResources = result.resources;
+                
+                // Auto-layout
+                parser.autoLayout();
+                
+                // Render diagram
+                renderer.render(result);
+                
+                // Update stats
+                updateStats(result);
+                
+                log(`✅ Parsed ${result.resources.length} resources and ${result.connections.length} connections`, 'success');
+            } catch (error) {
+                log(`❌ Parse error: ${error.message}`, 'error');
+            }
+        }
+        
+        // Deploy to LocalStack
+        async function deployToLocalStack() {
+            log('Starting deployment to LocalStack...', 'info');
+            
+            // Test connection first
+            if (!await testLocalStack()) {
+                return;
+            }
+            
+            // Update all resources to "deploying"
+            currentResources.forEach(resource => {
+                renderer.updateResourceStatus(resource.id, 'deploying');
+            });
+            
+            // Get Terraform code
+            const code = document.getElementById('tf-code').value;
+            
+            // Simulate deployment (in real app, call backend API)
+            setTimeout(() => {
+                // Randomly mark some as deployed, some as failed
+                currentResources.forEach(resource => {
+                    const success = Math.random() > 0.3;
+                    const status = success ? 'deployed' : 'failed';
+                    renderer.updateResourceStatus(resource.id, status);
+                    
+                    if (success) {
+                        log(`✅ ${resource.name} deployed successfully`, 'success');
+                    } else {
+                        log(`❌ ${resource.name} deployment failed`, 'error');
+                    }
+                });
+                
+                log('Deployment simulation complete', 'info');
+                updateStats({ resources: currentResources, connections: [] });
+            }, 2000);
+        }
+        
+        // Test LocalStack connection
+        async function testLocalStack() {
+            log('Testing LocalStack connection...', 'info');
+            
+            try {
+                const response = await fetch('http://localhost:4566/_localstack/health');
+                if (response.ok) {
+                    const data = await response.json();
+                    
+                    // Update status
+                    document.getElementById('status-text').textContent = 'LocalStack Connected';
+                    document.getElementById('status').className = 'text-xs px-3 py-1 border border-black bg-green-50';
+                    
+                    log(`✅ LocalStack connected with ${Object.keys(data.services).length} services`, 'success');
+                    return true;
+                }
+            } catch (error) {
+                log(`❌ LocalStack not available: ${error.message}`, 'error');
+                document.getElementById('status-text').textContent = 'LocalStack Offline';
+                document.getElementById('status').className = 'text-xs px-3 py-1 border border-black bg-red-50';
+                return false;
+            }
+        }
+        
+        // Create test bucket
+        async function createTestBucket() {
+            const bucketName = `test-bucket-${Date.now()}`;
+            log(`Creating S3 bucket: ${bucketName}`, 'info');
+            
+            try {
+                const response = await fetch(`http://localhost:4566/${bucketName}`, {
+                    method: 'PUT'
+                });
+                
+                if (response.ok) {
+                    log(`✅ Bucket created: ${bucketName}`, 'success');
+                } else {
+                    log('Failed to create bucket', 'error');
+                }
+            } catch (error) {
+                log(`Error: ${error.message}`, 'error');
+            }
+        }
+        
+        // List buckets
+        async function listBuckets() {
+            log('Listing S3 buckets...', 'info');
+            
+            try {
+                const response = await fetch('http://localhost:4566/');
+                if (response.ok) {
+                    const text = await response.text();
+                    log(`📦 Buckets: ${text || 'No buckets'}`, 'info');
+                }
+            } catch (error) {
+                log(`Error: ${error.message}`, 'error');
+            }
+        }
+        
+        // Load example
+        function loadExample(type) {
+            const examples = {
+                basic: `provider "aws" {
+  region = "us-east-1"
+}
+
+resource "aws_vpc" "main" {
+  cidr_block = "10.0.0.0/16"
+}
+
+resource "aws_instance" "web" {
+  ami           = "ami-0c55b159cbfafe1f0"
+  instance_type = "t3.micro"
+}
+
+resource "aws_s3_bucket" "data" {
+  bucket = "app-data"
+}`,
+                
+                vpc: `provider "aws" {
+  region = "us-east-1"
+}
+
+resource "aws_vpc" "main" {
+  cidr_block = "10.0.0.0/16"
+}
+
+resource "aws_subnet" "public_a" {
+  vpc_id     = aws_vpc.main.id
+  cidr_block = "10.0.1.0/24"
+}
+
+resource "aws_subnet" "private_a" {
+  vpc_id     = aws_vpc.main.id
+  cidr_block = "10.0.2.0/24"
+}
+
+resource "aws_internet_gateway" "gw" {
+  vpc_id = aws_vpc.main.id
+}`,
+                
+                serverless: `provider "aws" {
+  region = "us-east-1"
+}
+
+resource "aws_dynamodb_table" "users" {
+  name           = "users"
+  billing_mode   = "PAY_PER_REQUEST"
+  hash_key       = "userId"
+  
+  attribute {
+    name = "userId"
+    type = "S"
+  }
+}
+
+resource "aws_lambda_function" "api" {
+  function_name = "api-handler"
+  runtime       = "nodejs18.x"
+  handler       = "index.handler"
+}
+
+resource "aws_apigatewayv2_api" "api" {
+  name          = "serverless-api"
+  protocol_type = "HTTP"
+}`
+            };
+            
+            document.getElementById('tf-code').value = examples[type] || examples.basic;
+            parseAndVisualize();
+            log(`Loaded ${type} example`, 'info');
+        }
+        
+        // Helper functions
+        function updateStats(result) {
+            const deployedCount = currentResources.filter(r => r.status === 'deployed').length;
+            
+            document.getElementById('resource-count').textContent = result.resources.length;
+            document.getElementById('connection-count').textContent = result.connections.length;
+            document.getElementById('deployed-count').textContent = deployedCount;
+        }
+        
+        function autoLayout() {
+            parser.autoLayout();
+            renderer.updatePositions();
+            log('Auto-layout applied', 'info');
+        }
+        
+        function clearDiagram() {
+            renderer.clear();
+            currentResources = [];
+            updateStats({ resources: [], connections: [] });
+            log('Diagram cleared', 'info');
+        }
+        
+        function deployAll() {
+            deployToLocalStack();
+        }
+        
+        function log(message, type = 'info') {
+            const logs = document.getElementById('logs');
+            const time = new Date().toLocaleTimeString();
+            const typeClass = `log-${type}`;
+            
+            const logEntry = document.createElement('div');
+            logEntry.className = `log-entry ${typeClass}`;
+            logEntry.innerHTML = `<span class="text-gray-500">[${time}]</span> ${message}`;
+            
+            logs.appendChild(logEntry);
+            logs.scrollTop = logs.scrollHeight;
+        }
+        
+        function clearLogs() {
+            document.getElementById('logs').innerHTML = '';
+        }
+    </script>
+</body>
+</html>

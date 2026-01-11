@@ -1,0 +1,47 @@
+# localstack-config.yml
+version: "3.8"
+
+services:
+  localstack:
+    container_name: localstack_main
+    image: localstack/localstack
+    ports:
+      - "4566:4566"            # LocalStack Gateway
+      - "4510-4559:4510-4559"  # external services port range
+    environment:
+      # Enable debug mode
+      - DEBUG=1
+      
+      # Services to enable
+      - SERVICES=ec2,s3,rds,dynamodb,lambda,apigateway,iam,cloudwatch,cloudformation,sqs,sns
+      
+      # Fix CORS issue
+      - EXTRA_CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+      - EXTRA_CORS_ALLOWED_HEADERS=*
+      - EXTRA_CORS_EXPOSE_HEADERS=*
+      
+      # AWS Configuration
+      - AWS_DEFAULT_REGION=us-east-1
+      - DEFAULT_REGION=us-east-1
+      - EDGE_PORT=4566
+      
+      # Disable SSL for easier testing
+      - USE_SSL=false
+      
+      # Persistence
+      - PERSISTENCE=1
+      - DATA_DIR=/tmp/localstack/data
+      
+      # Development mode
+      - DEVELOP=1
+      - LS_LOG=debug
+      
+    volumes:
+      # Mount for persistence
+      - "./localstack_data:/var/lib/localstack"
+      
+      # Mount Docker socket for Lambda execution
+      - "/var/run/docker.sock:/var/run/docker.sock"
+      
+      # Mount config file
+      - "./localstack-config-extras:/etc/localstack/conf.d"
